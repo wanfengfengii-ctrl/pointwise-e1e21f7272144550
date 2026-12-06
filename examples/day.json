@@ -1,0 +1,27 @@
+{
+  "before_restart": [
+    ["recording", "POST", "/recordings", {"recording_id":"R","duration_ms":2000}, 200, {"recording_id":"R"}],
+    ["left_source", "POST", "/transcripts", {"transcript_id":"T1","recording_id":"R","contribution_id":"甲","start_ms":0,"end_ms":1000,"text":"石阶通着老码头。"}, 200, {"transcript_id":"T1"}],
+    ["right_source", "POST", "/transcripts", {"transcript_id":"T2","recording_id":"R","contribution_id":"乙","start_ms":1000,"end_ms":2000,"text":"跑船人等潮水。"}, 200, {"transcript_id":"T2"}],
+    ["manuscript", "POST", "/manuscripts", {"manuscript_id":"M","recording_id":"R","start_ms":0,"end_ms":2000}, 200, {"manuscript_id":"M"}],
+    ["gap_submission", "POST", "/manuscripts/M/submissions", {"segments":[{"start_ms":1001,"end_ms":2000,"transcript_id":"T2","text":"跑船人等潮水。"},{"start_ms":0,"end_ms":1000,"transcript_id":"T1","text":"石阶通着老码头。"}]}, 200, {"submission_id":"S1","status":"pending"}],
+    ["gap_review", "POST", "/submissions/S1/review", {"decision":"approve"}, 422, {"status":"returned","code":"coverage","reason":"gap [1000,1001)","proof_id":null}],
+    ["corrected", "POST", "/manuscripts/M/submissions", {"segments":[{"start_ms":1000,"end_ms":2000,"transcript_id":"T2","text":"跑船人等潮水。"},{"start_ms":0,"end_ms":1000,"transcript_id":"T1","text":"石阶通着老码头。"}]}, 200, {"submission_id":"S2"}],
+    ["first_review", "POST", "/submissions/S2/review", {"decision":"approve"}, 200, {"status":"approved","proof_id":"P1"}],
+    ["first_release", "POST", "/editions", {"request_id":"L1","proof_id":"P1"}, 200, {"edition_id":"E1"}],
+    ["selected", "GET", "/editions/current?start_ms=1000&end_ms=1500", null, 200, {"edition_id":"E1","text":"跑船人等潮水。"}],
+    ["new_source", "POST", "/transcripts", {"transcript_id":"T3","recording_id":"R","contribution_id":"丙","start_ms":0,"end_ms":1000,"text":"石阶通向旧渡口。"}, 200, {"transcript_id":"T3"}],
+    ["new_draft", "POST", "/manuscripts/M/submissions", {"segments":[{"start_ms":0,"end_ms":1000,"transcript_id":"T3","text":"石阶通向渡口。"},{"start_ms":1000,"end_ms":2000,"transcript_id":"T2","text":"跑船人等潮水。"}]}, 200, {"submission_id":"S3"}],
+    ["return", "POST", "/submissions/S3/review", {"decision":"return","reason":"请核对旧渡口的名称"}, 200, {"status":"returned","reason":"请核对旧渡口的名称","proof_id":null}],
+    ["new_submission", "POST", "/manuscripts/M/submissions", {"segments":[{"start_ms":0,"end_ms":1000,"transcript_id":"T3","text":"石阶通向旧渡口。"},{"start_ms":1000,"end_ms":2000,"transcript_id":"T2","text":"跑船人等潮水。"}]}, 200, {"submission_id":"S4"}],
+    ["new_review", "POST", "/submissions/S4/review", {"decision":"approve"}, 200, {"status":"approved","proof_id":"P2"}],
+    ["new_release", "POST", "/editions", {"request_id":"L2","proof_id":"P2"}, 200, {"edition_id":"E2"}]
+  ],
+  "after_restart": [
+    ["current", "GET", "/editions/current", null, 200, {"edition_id":"E2","text":"石阶通向旧渡口。\n跑船人等潮水。"}],
+    ["fixed", "GET", "/editions/E1", null, 200, {"edition_id":"E1","text":"石阶通着老码头。\n跑船人等潮水。"}],
+    ["replay", "POST", "/editions", {"request_id":"L1","proof_id":"P1"}, 200, {"edition_id":"E1"}],
+    ["conflict", "POST", "/editions", {"request_id":"L1","proof_id":"P2"}, 409, {}],
+    ["current_after_replay", "GET", "/editions/current", null, 200, {"edition_id":"E2"}]
+  ]
+}
