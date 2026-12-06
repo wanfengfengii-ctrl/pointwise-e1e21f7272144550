@@ -49,3 +49,17 @@ python3 -B -m examples.day
 读本响应含 `edition_id`、`proof_id`、`manuscript_id`、`recording_id`、稿窗 `start_ms` 和 `end_ms`、`segments` 及全文 `text`。每段含零起的发行 `position`、`passage_id`、`text_id`、`start_ms`、`end_ms`、`text` 和 `citation`。出处含 `transcript_id`、`recording_id`、`contribution_id` 及原件 `start_ms` 和 `end_ms`。选段窗必须成对提供起止值，段与窗有正长度交集时返回整个段及其出处。全文和选段正文按返回段序用一个换行连接。没有相交段时仍返回所查稿次，段表和正文为空。
 
 未知对象或未发稿时返回 404。无效区间或字段返回 422。普通错误响应含 `error`。请求体无法解析为 JSON 时返回 400。存储失败返回 500，请求写入回滚。
+
+## 展读本换版与读卡（馆务台 / 巡展读台）
+
+两台各用独立 SQLite 库，运行同一份服务，经本机 HTTP 交接。启动配置：`READING_BOOK_ID`（本站展读本号，样例 `B1`）、`READING_INITIAL_EDITION_ID`（两台先用原接口发行的固定起始稿次，样例 `E1`）、`READING_PEER_URL`（另一台的环回地址）。完整工作日与断链演练见 `READING_SWITCHES.md`，可运行 `python3 -B -m examples.switch_lab` 查看普通双台与换版读卡两段演练。
+
+| 请求 | 输入示例 | 成功响应 |
+| --- | --- | --- |
+| `POST /reading-switches` | `{"book_id":"B1","switch_id":"W1","proof_id":"P2"}` | 办成：`200 {"switch_id":"W1","status":"effective","edition_id":"E2"}`；已受理但交接结果未确认：`202 {"switch_id":"W1","status":"pending"}` |
+| `GET /reading-switches/{switch_id}` | — | 生效 `200` 同上；暂候 `202 {"switch_id":"W1","status":"pending"}`；未知换版号 `404` |
+| `POST /reading-cards` | `{"book_id":"B1","card_id":"C2","start_ms":1000,"end_ms":1500}`；省略时码取全文 | `200` 卡对象（见下）；两稿本窗有差异且稿次未明：`202 {"book_id":"B1","card_id":"C1","status":"pending"}` |
+
+换版只接受已经审核、且与起始稿同录音、同稿窗的定稿：未知定稿 `404`，录音或稿窗不符 `422`。同一换版号同参重投按原号续办或复领；换版号改参、同一展读本另号换版返回 `409`。
+
+读卡时码必须成对提供且为 JSON 整数，满足 `0 <= start_ms < end_ms`；与段有正长度交集即整段取出，无相交段发空卡。能确定当前稿时 `basis` 为 `edition` 并带 `edition_id`；结果未明时，只有两稿在本窗选出的有序段落（段时码、原文、含 `transcript_id/recording_id/contribution_id/原件起止` 的具名出处）逐项全同，才发 `basis` 为 `agreement`、`edition_id` 为 `null` 的卡，否则返 `202` 且不占用成功卡号。成功卡按卡号与原参持久化，同号同参重领原样返回；已发卡号改参 `409`，无效业务字段 `422`。展读本的稿次指针与普通发行的当前稿互不影响，普通发稿及 `GET /editions/current`、`GET /editions/{edition_id}` 沿原入口办理。

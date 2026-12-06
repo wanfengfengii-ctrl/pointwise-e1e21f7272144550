@@ -19,7 +19,16 @@ from publication.current import create_current_schema
 from publication.editions import create_edition_schema
 from publication.release import release_edition
 from publication.requests import ReleaseConflict, create_release_request_schema
+from reading.bookstore import (
+    ReadingConflict,
+    create_reading_schema,
+    get_reading_switch,
+    post_handoff,
+    post_reading_card,
+    post_reading_switch,
+)
 from reading.routes import get_current_reading, get_fixed_reading
+from reading.station import StationConfig
 from review.decisions import create_review_decision_schema, review_submission
 from review.proofs import UnapprovedSubmission, create_proof_schema
 
@@ -48,18 +57,22 @@ def initialize_database(database: Path | str) -> None:
         create_edition_schema(db)
         create_release_request_schema(db)
         create_current_schema(db)
+        create_reading_schema(db)
 
 
-def _get(db: sqlite3.Connection, path: str, query: dict[str, list[str]]) -> dict:
+def _get(db: sqlite3.Connection, path: str, query: dict[str, list[str]]) -> tuple[int, dict]:
     if path == '/editions/current':
-        return get_current_reading(db, query)
+        return 200, get_current_reading(db, query)
     parts = path.split('/')
     if len(parts) == 3 and parts[1] == 'editions' and parts[2]:
-        return get_fixed_reading(db, unquote(parts[2]), query)
+        return 200, get_fixed_reading(db, unquote(parts[2]), query)
+    if len(parts) == 3 and parts[1] == 'reading-switches' and parts[2]:
+        return get_reading_switch(db, unquote(parts[2]))
     raise KeyError('unknown endpoint')
 
 
-def _post(db: sqlite3.Connection, path: str, body: dict) -> tuple[int, dict]:
+def _post(db: sqlite3.Connection, path: str, body: dict,
+          station: StationConfig) -> tuple[int, dict]:
     if path == '/recordings':
         return 200, post_recording(db, body)
     if path == '/transcripts':
@@ -69,6 +82,12 @@ def _post(db: sqlite3.Connection, path: str, body: dict) -> tuple[int, dict]:
     if path == '/editions':
         receipt = release_edition(db, require_id(body, 'request_id'), require_id(body, 'proof_id'))
         return 200, {'edition_id': receipt.edition_id}
+    if path == '/reading-switches':
+        return post_reading_switch(db, station, body)
+    if path == '/reading-cards':
+        return post_reading_card(db, station, body)
+    if path == '/internal/reading-handoff':
+        return post_handoff(db, station, body)
     parts = path.split('/')
     if len(parts) == 4 and parts[2]:
         identifier = unquote(parts[2])
@@ -115,23 +134,26 @@ class Handler(BaseHTTPRequestHandler):
             with closing(_connect(self.server.database)) as db, db:
                 if write:
                     db.execute('BEGIN IMMEDIATE')
-                    status, response = _post(db, target.path, body)
+                    status, response = _post(db, target.path, body, self.server.station)
                 else:
                     db.execute('BEGIN')
                     query = parse_qs(target.query, keep_blank_values=True)
-                    status, response = 200, _get(db, target.path, query)
+                    status, response = _get(db, target.path, query)
         except BadRequest as error:
             status, response = 400, {'error': str(error)}
         except KeyError as error:
             status, response = 404, {'error': str(error.args[0])}
         except (RecordingConflict, TranscriptConflict, ManuscriptConflict,
-                ReleaseConflict, UnapprovedSubmission) as error:
+                ReleaseConflict, UnapprovedSubmission, ReadingConflict) as error:
             status, response = 409, {'error': str(error)}
         except ValueError as error:
             status, response = 422, {'error': str(error)}
         except sqlite3.Error as error:
             self.log_error('database request failed: %s', error)
             status, response = 500, {'error': 'database request failed'}
+        except Exception as error:  # noqa: BLE001 - never drop the connection without JSON
+            self.log_error('request failed: %s', error)
+            status, response = 500, {'error': 'internal server error'}
         data = json.dumps(response, ensure_ascii=True).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -141,14 +163,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class ArchiveServer(ThreadingHTTPServer):
-    def __init__(self, database: Path | str, port: int):
+    def __init__(self, database: Path | str, port: int,
+                 station: StationConfig | None = None):
         self.database = database
+        self.station = station if station is not None else StationConfig.from_env()
         super().__init__(('127.0.0.1', port), Handler)
 
 
-def make_server(database: Path | str, port: int = 0) -> ArchiveServer:
+def make_server(database: Path | str, port: int = 0,
+                station: StationConfig | None = None) -> ArchiveServer:
     initialize_database(database)
-    return ArchiveServer(database, port)
+    return ArchiveServer(database, port, station)
 
 
 def main() -> int:

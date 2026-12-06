@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from reading.server import make_server
+from reading.station import StationConfig
 
 
 LEFT = '石阶通着老码头。'
@@ -28,14 +29,15 @@ def emit_scenario(case_id, inputs, expected, actual, downstream_expected, downst
 
 
 class LocalArchive:
-    def __init__(self, database):
+    def __init__(self, database, station=None):
         self.database = database
+        self.station: StationConfig | None = station
         self.server = None
         self.thread = None
         self.opener = build_opener(ProxyHandler({}))
 
     def __enter__(self):
-        self.server = make_server(self.database)
+        self.server = make_server(self.database, station=self.station)
         self.thread = Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.02})
         try:
             self.thread.start()
